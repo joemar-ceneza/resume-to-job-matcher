@@ -174,3 +174,27 @@ def test_cooccurrence_of_an_unknown_skill_is_empty(db):
     db.replace_job_skills([("j1", "Docker", "cloud", 0)])
     result = db.skill_cooccurrence("Kubernetes", limit=5)
     assert result["base"] == 0 and result["rows"] == []
+
+
+# ======================================================
+# FAST MATCHING GIVES THE SAME ANSWER AS A PLAIN WHOLE-WORD SEARCH
+# ======================================================
+@pytest.mark.parametrize("term,text,expected", [
+    ("java", "we use javascript daily", False),      # substring, not a word
+    ("java", "java and spring", True),
+    ("c++", "modern c++ and rust", True),            # punctuation in the term
+    (".net", "asp.net core", False),                 # preceded by a word char
+    (".net", "we use .net 8", True),
+    ("node.js", "node.js backend", True),
+    ("go", "good communication", False),
+])
+def test_the_substring_prefilter_never_changes_the_answer(term, text, expected):
+    """
+    _hits_in_text() checks a plain substring before the whole-word regex, for
+    speed. These are the cases where a substring exists but the word does not
+    (or the term carries punctuation), which is where a prefilter could lie.
+    """
+    import re
+    compiled = skill_proposals._compile_terms((term,))
+    naive = bool(re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", text))
+    assert bool(skill_proposals._hits_in_text(compiled, text)) == naive == expected
