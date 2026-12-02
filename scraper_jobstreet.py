@@ -25,9 +25,11 @@ from playwright.sync_api import sync_playwright
 
 import config
 import utils
-from scraper_common import (JobListing, element_from, fetch_full_descriptions,
-                            make_job_key, parse_relative_date, query_all,
-                            save_debug_html, save_error_screenshot, text_from)
+from scraper_common import (JobListing, dig, element_from,
+                            extract_embedded_json, fetch_full_descriptions,
+                            iso_date_from_timestamp, make_job_key,
+                            parse_relative_date, query_all, save_debug_html,
+                            save_error_screenshot, text_from)
 
 SOURCE = "jobstreet"
 _SELECTORS = config.SELECTORS[SOURCE]
@@ -60,7 +62,46 @@ def _build_search_url(keyword: str, page_num: int, location: str = "") -> str:
 
 
 # ======================================================
-# SEARCH RESULT PAGES
+# EMBEDDED STATE (preferred)
+# ======================================================
+def _listing_from_state_job(job: dict, search_keyword: str) -> JobListing | None:
+    """One JobListing from a job object in window.SEEK_REDUX_DATA."""
+    job_id = str(dig(job, "id", default=""))
+    title = (dig(job, "title", default="") or "").strip()
+    if not job_id or not title:
+        return None
+    company = (dig(job, "companyName", default="")
+               or dig(job, "advertiser", "description", default="")).strip()
+    locations = [dig(place, "label", default="")
+                 for place in dig(job, "locations", default=[])]
+    return JobListing(
+        job_key=make_job_key(SOURCE, job_id, title, company),
+        title=title,
+        company=company,
+        location="; ".join(label for label in locations if label),
+        teaser=(dig(job, "teaser", default="") or "").strip(),
+        url=f"{config.JOBSTREET_BASE_URL}/job/{job_id}",
+        source=SOURCE,
+        salary=(dig(job, "salaryLabel", default="") or "").strip(),
+        listing_date=iso_date_from_timestamp(dig(job, "listingDate")),
+        search_keyword=search_keyword,
+    )
+
+
+def _listings_from_state(page_html: str, search_keyword: str) -> list[JobListing]:
+    """
+    Every listing in the page's embedded search state, or [] when the state is
+    missing — the caller then falls back to the card selectors.
+    """
+    state = extract_embedded_json(
+        page_html, config.EMBEDDED_STATE_MARKERS.get(SOURCE))
+    jobs = dig(state, "results", "results", "jobs", default=[])
+    listings = (_listing_from_state_job(job, search_keyword) for job in jobs)
+    return [listing for listing in listings if listing]
+
+
+# ======================================================
+# SEARCH RESULT CARDS (fallback)
 # ======================================================
 def _extract_listing(card, search_keyword: str) -> JobListing | None:
     """Extracts one JobListing from a search-result card element."""
@@ -110,12 +151,16 @@ def _scrape_search_page(page, keyword: str, page_num: int, debug: bool,
     if debug:
         save_debug_html(page, f"jobstreet_page{page_num}")
 
-    cards = query_all(page, _SELECTORS["job_card"])
-    listings = []
-    for card in cards:
-        listing = _extract_listing(card, keyword)
-        if listing:
-            listings.append(listing)
+    listings = _listings_from_state(page.content(), keyword)
+    if listings:
+        logging.debug("[jobstreet] Read %d listings from embedded page state.",
+                      len(listings))
+    else:
+        logging.info("[jobstreet] No embedded page state on page %d — "
+                     "falling back to card selectors.", page_num)
+        cards = query_all(page, _SELECTORS["job_card"])
+        listings = [listing for card in cards
+                    if (listing := _extract_listing(card, keyword))]
 
     if not listings:
         # Selectors may have changed — always keep evidence for troubleshooting.

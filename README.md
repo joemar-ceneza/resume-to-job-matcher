@@ -224,7 +224,7 @@ Passing `--delay` overrides all of them with one value.
 |------|-------------|-------|
 | `jobstreet` | solid | JobStreet PH. Supports `--location` and `--full-desc`. |
 | `onlinejobs` | solid | OnlineJobs.ph (remote jobs for PH workers). All listings are work-from-home; salaries are usually **USD** and kept as raw text (not converted into the peso `salary_min/max` columns). Employer names aren't shown on search cards. |
-| `kalibrr` | solid | Filters by typing into the page rather than by URL, and pages with a "Load More" button — so `--pages N` means N clicks, not N pages. Ignores `--location`. |
+| `kalibrr` | solid | Searches by URL (`/home/te/<keyword>`), then pages with a "Load More" button — so `--pages N` means N clicks, not N pages. The first 15 results come with location, salary and the full advert; with `--full-desc` they need no detail-page visit. Ignores `--location`. |
 | `linkedin` | limited | Opt-in. Rate-limits harder than the rest, so it gets a 6s delay by default. Keep `--pages` low. |
 | `indeed` | page 1 only | Opt-in. Serves a Cloudflare challenge from page 2 onward. The scraper detects it, says so plainly, keeps page 1's results and stops — it does not try to defeat it. Use `--pages 1`. |
 
@@ -232,6 +232,27 @@ Passing `--delay` overrides all of them with one value.
 > and Indeed actively challenges it. Keep the volume low. When a run reports a
 > block, that is the site declining — not a bug to work around. Proxy rotation
 > and CAPTCHA solving are deliberately not implemented.
+
+### How listings are read: page data first, selectors second
+JobStreet, Kalibrr and Indeed build their results pages from a JSON blob
+embedded in the page (`window.SEEK_REDUX_DATA`, `__NEXT_DATA__`, and Indeed's
+`mosaic-provider-jobcards`). The scrapers read that first, which means:
+
+- a renamed CSS class or a moved `<span>` cannot blank a field
+- dates are the exact posting time, not a rounded "4h ago"
+- Kalibrr gets the location, salary and advert text that its search cards don't
+  show in any selectable way
+
+The CSS `SELECTORS` are still there. They are used automatically when a page
+stops embedding its data, and the log says so (`No embedded page state ...
+falling back to card selectors`). The markers live in
+`config.EMBEDDED_STATE_MARKERS`; remove a site's entry to force selectors only.
+OnlineJobs.ph and LinkedIn embed no such data and use selectors as before.
+
+Kalibrr's page data is only trusted when the filter it echoes back matches your
+keyword. Otherwise the scraper falls back to typing into the search box, because
+mislabelling the unfiltered board as matches would poison salary bands and skill
+demand.
 
 ### Checking whether a site still works
 ```
@@ -464,7 +485,8 @@ quiet hours, max per run, and no repeats.
 
 ## If scraping returns 0 results
 Job sites update their page markup periodically, which breaks selectors.
-When a page yields 0 listings the current HTML is saved **automatically**
+(For JobStreet, Kalibrr and Indeed this only matters once the embedded page data
+is also gone; see "How listings are read" above.) When a page yields 0 listings the current HTML is saved **automatically**
 to `logs/debug_*_no_results_*.html`. To fix:
 
 1. Open the saved HTML in a browser
@@ -558,7 +580,8 @@ automation-job-finder/
 ```
 pytest -q
 ```
-473 tests, all offline and all fast. Two rules keep them that way: **no test ever
+560 tests, all offline and all fast. (`tests/test_embedded_state.py` checks
+the page-data readers against the same saved pages, with no browser.) Two rules keep them that way: **no test ever
 calls a real model** — a fake provider returns canned responses and a failing one
 raises, so the degrade-to-Standard path is exercised on every run rather than
 discovered in production — and **scrapers are tested against saved HTML**, so a

@@ -4,12 +4,14 @@ Shared building blocks for the per-site scraper modules: the JobListing
 dataclass, dedupe-key builder, relative-date parsing, anti-bot detection,
 the shared detail-page fetcher, and debug HTML / error screenshot snapshots.
 """
+import html
+import json
 import logging
 import os
 import re
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
@@ -164,6 +166,119 @@ def parse_relative_date(raw_text: str) -> str:
     else:
         delta = timedelta(days=amount)
     return (datetime.now() - delta).date().isoformat()
+
+
+def iso_date_from_timestamp(value: str | int | float | None) -> str:
+    """
+    The local calendar date of an ISO-8601 timestamp ("2026-08-04T02:30:59Z")
+    or a Unix time in milliseconds, as "YYYY-MM-DD". "" when unparseable.
+
+    Embedded page state carries the exact posting time, which beats parsing
+    "4h ago" — that text is rounded, and is relative to when the page was
+    rendered rather than when it was read.
+    """
+    if value in (None, ""):
+        return ""
+    try:
+        if isinstance(value, (int, float)):
+            moment = datetime.fromtimestamp(value / 1000, tz=timezone.utc)
+        else:
+            moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except (ValueError, OverflowError, OSError):
+        return ""
+    if moment.tzinfo is not None:
+        moment = moment.astimezone()          # the user's local date
+    return moment.date().isoformat()
+
+
+# ======================================================
+# EMBEDDED PAGE STATE
+# ======================================================
+# Several sites render their search results from a JSON blob embedded in the
+# page (window.SEEK_REDUX_DATA, __NEXT_DATA__, ...). Reading that blob is far
+# sturdier than CSS selectors: it is the site's own data contract, so a class
+# rename or a moved <span> cannot blank a field. Selectors stay as the fallback
+# for when a site stops embedding it.
+def _end_of_json_object(text: str, start: int) -> int:
+    """Index just past the '{...}' that opens at text[start], or -1."""
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return -1
+
+
+def extract_embedded_json(page_html: str, marker: str | None) -> dict | None:
+    """
+    The JSON object that follows `marker` in the page source, or None when the
+    marker is unset or absent, or what follows does not parse.
+
+    Brace-matched rather than regex-matched, because these blobs contain
+    nested objects and strings holding '}' and '</script>'-like text.
+    """
+    if not marker or not page_html:
+        return None
+    marker_at = page_html.find(marker)
+    if marker_at < 0:
+        return None
+    start = page_html.find("{", marker_at + len(marker))
+    if start < 0:
+        return None
+    end = _end_of_json_object(page_html, start)
+    if end < 0:
+        return None
+    try:
+        parsed = json.loads(page_html[start:end])
+    except json.JSONDecodeError as error:
+        logging.debug("Embedded JSON after %r did not parse: %s", marker, error)
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def dig(data, *path, default=None):
+    """
+    Follows keys/indexes into nested JSON, returning `default` at the first
+    missing step instead of raising. Keeps state readers from turning one
+    absent field into a lost page.
+    """
+    node = data
+    for step in path:
+        try:
+            node = node[step]
+        except (KeyError, IndexError, TypeError):
+            return default
+    return default if node is None else node
+
+
+_TAG_PATTERN = re.compile(r"<[^>]+>")
+_BLOCK_TAG_PATTERN = re.compile(r"<\s*(br|/p|/li|/div|/h\d)\s*/?>", re.IGNORECASE)
+
+
+def html_to_text(fragment: str) -> str:
+    """Plain text from an HTML fragment, keeping paragraph/list line breaks."""
+    if not fragment:
+        return ""
+    text = _BLOCK_TAG_PATTERN.sub("\n", fragment)
+    text = html.unescape(_TAG_PATTERN.sub(" ", text))
+    lines = (re.sub(r"[ \t\xa0]+", " ", line).strip()
+             for line in text.splitlines())
+    return "\n".join(line for line in lines if line)
 
 
 # ======================================================

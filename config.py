@@ -141,6 +141,22 @@ KALIBRR_BASE_URL = "https://www.kalibrr.com"
 LINKEDIN_RENDER_WAIT_MS = 3000
 # Kalibrr also needs extra time for JS rendering
 KALIBRR_RENDER_WAIT_MS = 3000
+# Kalibrr filters server-side when the keyword is in the path ({slug} is the
+# keyword lower-cased and hyphenated). Found with REA, 2026-12-02: the page's
+# __NEXT_DATA__ echoes the filter back as filters.text, which the scraper
+# checks before trusting the results. "?page=N" is ignored by this route, so
+# results past the first batch still come from clicking "Load More".
+KALIBRR_SEARCH_PATH = "/home/te/{slug}"
+
+# Where each site embeds its search results as JSON in the page source.
+# Reading that JSON is preferred over SELECTORS (it is the site's own data, so
+# markup changes cannot blank a field); the selectors are the fallback when a
+# marker disappears. Remove a site's entry to force selector-only scraping.
+EMBEDDED_STATE_MARKERS = {
+    "jobstreet": "window.SEEK_REDUX_DATA",
+    "kalibrr": 'id="__NEXT_DATA__"',
+    "indeed": 'window.mosaic.providerData["mosaic-provider-jobcards"]',
+}
 
 # Centralized selectors per site — patch here when a site changes its markup.
 SELECTORS = {

@@ -24,9 +24,10 @@ from playwright.sync_api import sync_playwright
 
 import config
 import utils
-from scraper_common import (AntiBotBlockedError, JobListing,
-                            fetch_full_descriptions, is_blocked, make_job_key,
-                            parse_relative_date, save_debug_html,
+from scraper_common import (AntiBotBlockedError, JobListing, dig,
+                            extract_embedded_json, fetch_full_descriptions,
+                            html_to_text, is_blocked, iso_date_from_timestamp,
+                            make_job_key, parse_relative_date, save_debug_html,
                             save_error_screenshot, element_from, query_all,
                             text_from)
 
@@ -65,7 +66,71 @@ def _build_search_url(keyword: str, page_num: int, location: str = "") -> str:
 
 
 # ======================================================
-# SEARCH RESULT PAGES
+# EMBEDDED STATE (preferred)
+# ======================================================
+_SALARY_PERIODS = {"HOURLY": "an hour", "DAILY": "a day", "WEEKLY": "a week",
+                   "MONTHLY": "a month", "YEARLY": "a year"}
+
+
+def _salary_from_state(result: dict) -> str:
+    """
+    Indeed's own salary text, else one built from its parsed min/max/period.
+    The parsed form exists even when the card shows no salary line, because
+    Indeed extracts it from the advert body.
+    """
+    text = dig(result, "salarySnippet", "text", default="")
+    if text:
+        return text.strip()
+    low = dig(result, "extractedSalary", "min")
+    high = dig(result, "extractedSalary", "max")
+    if not low and not high:
+        return ""
+    period = _SALARY_PERIODS.get(dig(result, "extractedSalary", "type",
+                                     default=""), "")
+    amount = (f"PHP {low:,.0f} - PHP {high:,.0f}" if low and high and low != high
+              else f"PHP {(low or high):,.0f}")
+    return f"{amount} {period}".strip()
+
+
+def _listing_from_state_result(result: dict,
+                               search_keyword: str) -> JobListing | None:
+    """One JobListing from a result in mosaic-provider-jobcards."""
+    job_id = dig(result, "jobkey", default="")
+    title = (dig(result, "displayTitle", default="")
+             or dig(result, "title", default="")).strip()
+    if not job_id or not title:
+        return None
+    company = (dig(result, "company", default="") or "").strip()
+    return JobListing(
+        job_key=make_job_key(SOURCE, job_id, title, company),
+        title=title,
+        company=company,
+        location=(dig(result, "formattedLocation", default="") or "").strip(),
+        teaser=html_to_text(dig(result, "snippet", default="")),
+        url=f"{config.INDEED_BASE_URL}/viewjob?jk={job_id}",
+        source=SOURCE,
+        salary=_salary_from_state(result),
+        listing_date=iso_date_from_timestamp(dig(result, "pubDate")),
+        search_keyword=search_keyword,
+    )
+
+
+def _listings_from_state(page_html: str, search_keyword: str) -> list[JobListing]:
+    """
+    Every listing in the page's embedded job-card state, or [] when the state
+    is missing — the caller then falls back to the card selectors.
+    """
+    state = extract_embedded_json(page_html,
+                                  config.EMBEDDED_STATE_MARKERS.get(SOURCE))
+    results = dig(state, "metaData", "mosaicProviderJobCardsModel", "results",
+                  default=[])
+    listings = (_listing_from_state_result(result, search_keyword)
+                for result in results)
+    return [listing for listing in listings if listing]
+
+
+# ======================================================
+# SEARCH RESULT CARDS (fallback)
 # ======================================================
 def _extract_listing(card, search_keyword: str) -> JobListing | None:
     """Extracts one JobListing from a search-result card element."""
@@ -156,12 +221,16 @@ def _scrape_search_page(page, keyword: str, page_num: int, debug: bool,
     if debug:
         save_debug_html(page, f"indeed_page{page_num}")
 
-    cards = query_all(page, _SELECTORS["job_card"])
-    listings = []
-    for card in cards:
-        listing = _extract_listing(card, keyword)
-        if listing:
-            listings.append(listing)
+    listings = _listings_from_state(page.content(), keyword)
+    if listings:
+        logging.debug("[indeed] Read %d listings from embedded page state.",
+                      len(listings))
+    else:
+        logging.info("[indeed] No embedded page state on page %d — "
+                     "falling back to card selectors.", page_num)
+        cards = query_all(page, _SELECTORS["job_card"])
+        listings = [listing for card in cards
+                    if (listing := _extract_listing(card, keyword))]
 
     if not listings:
         # A bot challenge and a markup change look identical from here — both
