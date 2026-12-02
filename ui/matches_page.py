@@ -17,18 +17,41 @@ _TABLE_HEIGHT = 420
 # Views where rows can be in different stages, so a Stage column is useful.
 _VIEWS_WITH_STAGE = {"In progress", "Closed", shared.ALL_VIEW}
 
+# "Posted within" choices, in days; None means any time.
+_POSTED_WITHIN_OPTIONS = [30, 90, 365, None]
+
 
 # ======================================================
 # FILTERS
 # ======================================================
+def _posted_within_label(days: int | None) -> str:
+    """How a "Posted within" choice reads in the picker."""
+    if days is None:
+        return "Any time"
+    return "Last year" if days == 365 else f"Last {days} days"
+
+
+def _render_posted_within(column) -> int | None:
+    """The "Posted within" picker, defaulting to config.MATCHES_POSTED_WITHIN_DAYS."""
+    default = config.MATCHES_POSTED_WITHIN_DAYS
+    index = (_POSTED_WITHIN_OPTIONS.index(default)
+             if default in _POSTED_WITHIN_OPTIONS else len(_POSTED_WITHIN_OPTIONS) - 1)
+    return column.selectbox(
+        "Posted", _POSTED_WITHIN_OPTIONS, index=index,
+        format_func=_posted_within_label, key="filter_posted",
+        help="Some sites keep years-old ads listed. Jobs without a posted "
+             "date are always shown.")
+
+
 def _render_filters(frame: pd.DataFrame) -> dict:
     """The filter row above the table; returns the chosen values."""
     known_sources = sorted(set(config.DEFAULT_SITES)
                            | {source for source in frame["source"].dropna().unique()
                               if source})
-    search_column, site_column, score_column, salary_column = st.columns(
-        [3, 2, 2, 2], vertical_alignment="bottom")
+    (search_column, site_column, posted_column, score_column,
+     salary_column) = st.columns([3, 2, 2, 2, 2], vertical_alignment="bottom")
     filters = {
+        "posted_within_days": _render_posted_within(posted_column),
         "search_text": search_column.text_input(
             "Search", placeholder="Title, company or skill",
             key="filter_search"),
@@ -116,7 +139,7 @@ def _table_key(filters: dict, view: str) -> str:
     signature = (view, filters["search_text"], tuple(filters["sources"]),
                  filters["min_score"], filters["min_salary"],
                  filters["hide_duplicates"], filters["include_archived"],
-                 version)
+                 filters["posted_within_days"], version)
     return f"matches_table_{abs(hash(signature))}"
 
 
@@ -133,6 +156,23 @@ def _render_table(visible: pd.DataFrame, view: str, filters: dict) -> str | None
     return visible.iloc[rows[0]]["job_key"]
 
 
+def _filtered_jobs(frame: pd.DataFrame, filters: dict) -> tuple[pd.DataFrame, int]:
+    """
+    The jobs passing every filter, and how many the "Posted" window alone
+    hid — reported on the page so older ads never vanish without a trace.
+    """
+    def apply(days: int | None) -> pd.DataFrame:
+        return shared.apply_filters(
+            frame, filters["search_text"], filters["sources"],
+            filters["min_score"], filters["min_salary"],
+            filters["hide_duplicates"], posted_within_days=days)
+
+    filtered = apply(filters["posted_within_days"])
+    if filters["posted_within_days"] is None:
+        return filtered, 0
+    return filtered, len(apply(None)) - len(filtered)
+
+
 # ======================================================
 # PUBLIC ENTRY POINT
 # ======================================================
@@ -147,10 +187,10 @@ def render() -> None:
         return
 
     filters = _render_filters(frame)
-    filtered = shared.apply_filters(
-        frame, filters["search_text"], filters["sources"],
-        filters["min_score"], filters["min_salary"],
-        filters["hide_duplicates"])
+    filtered, hidden_as_old = _filtered_jobs(frame, filters)
+    if hidden_as_old:
+        st.caption(f"{hidden_as_old:,} older job(s) hidden by **Posted** — "
+                   "choose *Any time* to see them.")
     view = _render_view_picker(filtered)
     visible = shared.in_view(filtered, view).reset_index(drop=True)
 

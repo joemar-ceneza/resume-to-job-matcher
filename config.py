@@ -332,6 +332,12 @@ RETRY_BACKOFF = 2.0  # delay doubles after each failed attempt
 # An application awaiting a reply for this many days is suggested as ghosted.
 GHOSTED_AFTER_DAYS = 21
 
+# The dashboard's Matches page shows jobs posted within this many days by
+# default (the "Posted within" filter; None = any time). OnlineJobs keeps
+# listing ads from years ago that still score well, so without a window they
+# crowd the top of the list. Jobs with no posted date are always shown.
+MATCHES_POSTED_WITHIN_DAYS: int | None = 90
+
 # Kept for backwards compatibility with rows written before stages.py existed;
 # stages.parse() maps 'new' -> saved and 'no answer' -> ghosted.
 STATUS_OPTIONS = ["new", "interested", "applied", "rejected", "no answer"]

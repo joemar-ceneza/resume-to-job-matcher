@@ -5,6 +5,8 @@ filtering jobs, the "New / Shortlisted / ..." views, the selected resume, and
 remembering generated documents per job.
 """
 import os
+from datetime import date
+from datetime import timedelta
 
 import pandas as pd
 import streamlit as st
@@ -63,10 +65,30 @@ def load_jobs(include_archived: bool) -> pd.DataFrame:
     return frame.sort_values("score_percent", ascending=False)
 
 
+def posted_within(frame: pd.DataFrame, days: int | None,
+                  today: date | None = None) -> pd.DataFrame:
+    """
+    Rows posted in the last `days` days; every row when `days` is None.
+
+    Rows with no posted date are kept: an unknown date is not evidence of an
+    old ad, and hiding them would silently drop every job from a site whose
+    date parsing broke. The filter exists because OnlineJobs keeps listing ads
+    from years ago (2013 onwards) that still match well — on 2026-12-02, 21 of
+    the top 50 matches had been posted before 2026.
+    """
+    if days is None or "listing_date" not in frame.columns:
+        return frame
+    cutoff = ((today or date.today()) - timedelta(days=days)).isoformat()
+    posted = frame["listing_date"].fillna("").astype(str)
+    return frame[(posted == "") | (posted >= cutoff)]
+
+
 def apply_filters(frame: pd.DataFrame, search_text: str, sources: list[str],
                   min_score: float, min_salary: int,
-                  hide_duplicates: bool = True) -> pd.DataFrame:
+                  hide_duplicates: bool = True,
+                  posted_within_days: int | None = None) -> pd.DataFrame:
     """Applies the Matches page filters (everything except the view)."""
+    frame = posted_within(frame, posted_within_days)
     if hide_duplicates and "duplicate_of" in frame.columns:
         frame = frame[frame["duplicate_of"].isna()]
     if search_text:
