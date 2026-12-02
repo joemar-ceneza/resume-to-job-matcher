@@ -94,7 +94,7 @@ See your application funnel, conversion and response rates, and weekly volume:
 python main.py --analytics
 ```
 Built from your recorded stage history — the same data also drives the
-dashboard's **Analytics** tab. Response rate counts only *resolved*
+dashboard's **Insights** page. Response rate counts only *resolved*
 applications (a reply, a rejection, or a long enough silence to count as
 ghosted), so a fresh batch you're still waiting on doesn't flatter or drag it.
 
@@ -142,7 +142,7 @@ See which in-demand skills your ads ask for but you don't track yet:
 ```
 python main.py --propose-skills            # report; --min-occurrences N to tune
 ```
-Approve the ones worth counting in the dashboard's **Skill demand** tab — it
+Approve the ones worth counting on the dashboard's **Insights → Skill demand** tab — it
 re-extracts your corpus in the same action, so their demand starts showing.
 Approvals are stored in the database (never in code) and are reversible.
 
@@ -150,7 +150,7 @@ Approvals are stored in the database (never in code) and are reversible.
 
 Once a job is in the database, these commands help you apply to it. `JOB` is a
 `job_key` (e.g. `jobstreet:id:12345678`) or the listing URL. All of them also
-live in the dashboard's **Job detail** tab.
+live in the dashboard: select a job on the **Matches** page.
 
 ```
 python main.py --summary JOB         # condense the advert — sections + red flags
@@ -167,9 +167,9 @@ python main.py --compare JOB         # rank every resume in resumes/ against the
 **AI mode** is optional and off by default. Configure a provider in `.env`
 (see `.env.example` — Anthropic, or a local model via Ollama / LM Studio), then
 add `--ai` to write real prose instead of filling a template. You can also set a
-**default mode per feature** in the dashboard's **Settings** tab (or with
+**default mode per feature** on the dashboard's **Settings** page (or with
 `AI_MODE_<FEATURE>` in `.env`) so a feature runs AI without the flag every time;
-`--ai` forces it on for one run, `--no-ai` forces it off. The Settings tab also
+`--ai` forces it on for one run, `--no-ai` forces it off. The Settings page also
 shows a **cost meter** (token spend and an estimate — $0 for local models):
 
 ```
@@ -394,24 +394,27 @@ Each of these **exits** when done, and each has an `--ai` variant.
 ```
 streamlit run dashboard.py
 ```
-Opens a local web page (nothing is hosted online) showing every stored job
-with search, stage/site filters, minimum score/salary sliders, and headline
-counts. Change any row's **Stage** dropdown and click **Save status changes** —
-it writes straight to `output/jobs.db`. Job titles link to the original posting.
+Opens a local web page (nothing is hosted online). Five pages in the sidebar:
 
-Six tabs: **Matches**, **Job detail**, **Board**, **Analytics**, **Run & tools**,
-and **Settings**.
+| Page | What it's for |
+|------|---------------|
+| **Matches** | Every scored job, split into **New** (scraped, not looked at yet), **Shortlisted**, **In progress**, **Closed** and **All**, each with its count. Filter by text, site, minimum match and salary. **Select a row** and the job opens right below the table with **Shortlist**, **Mark applied** and **Not for me** buttons, and tabs for the summary, why it scored, resume tailoring, cover letter, interview prep, portfolio, company, resume comparison and stage notes. |
+| **Pipeline** | Only the jobs you've acted on, as a board: Shortlisted → Applied → Interviewing → Offer, with closed ones as counts. Jobs you dismissed with *Not for me* stay out of it. Pick a job under the board to prepare for it. |
+| **Insights** | Your application funnel, skill demand across stored jobs, and what to learn next. |
+| **Search & tools** | Run a search and the maintenance commands. The dashboard opens here while the database is empty. |
+| **Settings** | AI provider, default mode per feature, notifications, cost meter. |
 
-**Everything the terminal does, the dashboard does too.** The **Run & tools**
-tab runs the full search pipeline (keywords, location, sites, pages, filters,
+The resume the document tools use is picked at the bottom of the sidebar.
+Every change writes straight to `output/jobs.db` through the same stage rules as
+the CLI, so a move the lifecycle doesn't allow is never offered.
+
+**Everything the terminal does, the dashboard does too.** The **Search & tools**
+page runs the full search pipeline (keywords, location, sites, pages, filters,
 full descriptions, email digest — every flag) and the one-shot commands
 (backup, calibrate, prune, generate skills, import resume, list stalled/resumes,
 AI usage) as buttons, streaming the output live. It runs the same `main.py`
 under the hood, so you can drive the whole tool from either the terminal or the
-UI — including the very first search into an empty database. The per-job
-**Job detail** tab covers the summary, tailoring, cover letters, interview prep,
-resume comparison, and every AI mode. The **Settings** tab picks the default AI
-mode per feature and shows the cost meter.
+UI — including the very first search into an empty database.
 
 ## Persistence & tracking
 - `output/jobs.db` (SQLite) is the source of truth. Each job stores its
@@ -420,7 +423,7 @@ mode per feature and shows the cost meter.
 - Already-seen jobs are not re-scored; their stored score appears in the
   CSV with `new_this_run = no`.
 - **Stage tracking**: every job starts at `saved`, and `--set-status` (or the
-  Board tab) moves it through a twelve-stage lifecycle — interested, applied,
+  dashboard's quick actions and Pipeline page) moves it through a twelve-stage lifecycle — interested, applied,
   the four interview rounds, offer, accepted, rejected, ghosted, withdrawn.
   Transitions are validated, so a rejected job can't quietly become an offer.
   Every move is stored with its timestamp and optional note in
@@ -514,7 +517,9 @@ up, and a screenshot is saved to `logs/screenshots/` on hard failures.
 ```
 automation-job-finder/
 ├── main.py                # Entry point — orchestrates the full workflow
-├── dashboard.py           # Streamlit dashboard (streamlit run dashboard.py)
+├── dashboard.py           # Streamlit dashboard entry point — navigation only
+├── ui/                    # Dashboard pages (one *_page.py each), job panel, job tools, shared state
+├── .streamlit/config.toml # Dashboard theme (accent colour) and toolbar
 ├── config.py              # All settings, per-site selectors, weights, paths
 ├── utils.py               # Generic retry helper (exponential backoff)
 ├── resume_parser.py       # Extracts text from PDF resume, matches skills.txt

@@ -1,0 +1,11 @@
+# Dashboard look and feel. Only the accent colour is set, so Streamlit's own
+# light and dark themes both keep working.
+[theme]
+primaryColor = "#2563EB"
+
+[client]
+# Local-only app: hide the "Deploy" button and developer menu items.
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false
