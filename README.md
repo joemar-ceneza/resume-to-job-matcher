@@ -224,7 +224,7 @@ Passing `--delay` overrides all of them with one value.
 |------|-------------|-------|
 | `jobstreet` | solid | JobStreet PH. Supports `--location` and `--full-desc`. |
 | `onlinejobs` | solid | OnlineJobs.ph (remote jobs for PH workers). All listings are work-from-home; salaries are usually **USD** and kept as raw text (not converted into the peso `salary_min/max` columns). Employer names aren't shown on search cards. |
-| `kalibrr` | solid | Searches by URL (`/home/te/<keyword>`), then pages with a "Load More" button — so `--pages N` means N clicks, not N pages. The first 15 results come with location, salary and the full advert; with `--full-desc` they need no detail-page visit. Ignores `--location`. |
+| `kalibrr` | solid | Searches by URL (`/home/te/<keyword>`), then fetches further results from the search API that its "Load More" button uses (falling back to clicking it if the API fails), so `--pages N` means N more batches of 15. Every result comes with location, salary and the full advert, so `--full-desc` costs no extra page visits. Ignores `--location`. |
 | `linkedin` | limited | Opt-in. Rate-limits harder than the rest, so it gets a 6s delay by default. Keep `--pages` low. |
 | `indeed` | page 1 only | Opt-in. Serves a Cloudflare challenge from page 2 onward. The scraper detects it, says so plainly, keeps page 1's results and stops — it does not try to defeat it. Use `--pages 1`. |
 

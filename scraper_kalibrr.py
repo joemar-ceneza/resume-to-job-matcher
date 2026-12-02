@@ -75,6 +75,8 @@ def _build_search_url(keyword: str = "") -> str:
 # EMBEDDED STATE (preferred)
 # ======================================================
 _TEASER_CHARS = 240
+# Jobs per search-API page — what Kalibrr's own "Load More" requests.
+_API_PAGE_SIZE = 15
 
 
 def _normalise_query(text: str) -> str:
@@ -183,6 +185,90 @@ def _listings_from_state(page_html: str, keyword: str,
     listings = (_listing_from_state_job(job, keyword, include_description)
                 for job in dig(page_props, "jobs", default=[]))
     return [listing for listing in listings if listing]
+
+
+# ======================================================
+# SEARCH API (what "Load More" itself requests)
+# ======================================================
+# Found 2026-12-02 by recording the button's network traffic: it fetches
+# config.KALIBRR_SEARCH_API with limit/offset/text and gets the same job
+# records as __NEXT_DATA__ — full description included — with snake_case
+# keys. Reading that replaces clicking, card-scraping and one detail-page
+# visit per job.
+def _camel_case(key: str) -> str:
+    """'google_location' -> 'googleLocation' (the __NEXT_DATA__ spelling)."""
+    head, *rest = key.split("_")
+    return head + "".join(part[:1].upper() + part[1:] for part in rest)
+
+
+def _camelise(node):
+    """A JSON value with every dict key camel-cased, recursively."""
+    if isinstance(node, dict):
+        return {_camel_case(key): _camelise(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_camelise(value) for value in node]
+    return node
+
+
+def _listings_from_api(data: dict | None, keyword: str,
+                       include_description: bool) -> list[JobListing] | None:
+    """
+    The listings in one search-API response, or None when the response is
+    unusable or was not filtered to `keyword` (the API echoes search_text —
+    the same guard the page-data path applies to filters.text).
+    """
+    if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
+        return None
+    if _normalise_query(data.get("search_text", "")) != _normalise_query(keyword):
+        return None
+    listings = (_listing_from_state_job(_camelise(job), keyword,
+                                        include_description)
+                for job in data["jobs"])
+    return [listing for listing in listings if listing]
+
+
+def _fetch_api_page(page, keyword: str, offset: int) -> dict | None:
+    """One search-API page through the browser session, or None on failure."""
+    try:
+        response = page.request.get(
+            config.KALIBRR_BASE_URL + config.KALIBRR_SEARCH_API,
+            params={"limit": _API_PAGE_SIZE, "offset": offset, "text": keyword},
+            timeout=config.PAGE_LOAD_TIMEOUT_MS)
+        return response.json() if response.ok else None
+    except Exception as error:
+        logging.warning("[kalibrr] Search API request failed: %s", error)
+        return None
+
+
+def _load_more_via_api(page, keyword: str,
+                       unique_listings: dict[str, JobListing], max_loads: int,
+                       include_description: bool) -> bool:
+    """
+    Fetches up to max_loads further pages from the search API into
+    unique_listings. Returns False when the very first page is unusable, so
+    the caller can fall back to clicking "Load More".
+    """
+    offset = len(unique_listings)
+    for load_num in range(1, max_loads + 1):
+        listings = _listings_from_api(_fetch_api_page(page, keyword, offset),
+                                      keyword, include_description)
+        if listings is None:
+            if load_num == 1:
+                logging.info("[kalibrr] Search API unusable — falling back to "
+                             "clicking 'Load More'.")
+                return False
+            break
+        before = len(unique_listings)
+        for listing in listings:
+            unique_listings.setdefault(listing.job_key, listing)
+        logging.info("[kalibrr] API page %d/%d: +%d new jobs (total: %d)",
+                     load_num, max_loads, len(unique_listings) - before,
+                     len(unique_listings))
+        if len(listings) < _API_PAGE_SIZE:
+            break                               # that was the last page
+        offset += _API_PAGE_SIZE
+        page.wait_for_timeout(config.KALIBRR_API_PAUSE_MS)   # stay polite
+    return True
 
 
 # ======================================================
@@ -352,6 +438,26 @@ def _scrape_with_keyword(page, keyword: str, debug: bool, max_loads: int,
         seen_cards = len(query_all(page, _SELECTORS["job_card"]))
     logging.info("[kalibrr] Initial load: %d jobs", len(unique_listings))
 
+    # The search API is only trusted for keyword searches that page data
+    # already confirmed; anything else keeps the proven click path.
+    if initial is None or not _load_more_via_api(
+            page, keyword, unique_listings, max_loads, include_description):
+        _load_more_via_clicks(page, keyword, unique_listings, seen_cards,
+                              max_loads)
+
+    if not unique_listings:
+        html_path = save_debug_html(page, "kalibrr_no_results")
+        logging.warning(
+            "[kalibrr] 0 listings extracted — the site may have changed "
+            "markup. Inspect %s and update SELECTORS in config.py.", html_path)
+
+    return list(unique_listings.values())
+
+
+def _load_more_via_clicks(page, keyword: str,
+                          unique_listings: dict[str, JobListing],
+                          seen_cards: int, max_loads: int) -> None:
+    """Clicks "Load More" up to max_loads times, harvesting the new cards."""
     for load_num in range(1, max_loads + 1):
         try:
             if not _click_load_more(page, seen_cards):
@@ -373,14 +479,6 @@ def _scrape_with_keyword(page, keyword: str, debug: bool, max_loads: int,
         logging.info("[kalibrr] Load %d/%d: +%d new jobs (total: %d)",
                      load_num, max_loads, len(unique_listings) - before,
                      len(unique_listings))
-
-    if not unique_listings:
-        html_path = save_debug_html(page, "kalibrr_no_results")
-        logging.warning(
-            "[kalibrr] 0 listings extracted — the site may have changed "
-            "markup. Inspect %s and update SELECTORS in config.py.", html_path)
-
-    return list(unique_listings.values())
 
 
 # ======================================================

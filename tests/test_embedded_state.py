@@ -223,3 +223,103 @@ def test_kalibrr_detail_page_data_holds_the_full_advert():
 
 def test_kalibrr_detail_reader_returns_nothing_without_page_data():
     assert scraper_kalibrr._description_from_detail_state("<html></html>") == ""
+
+
+# ======================================================
+# KALIBRR SEARCH API (what "Load More" requests)
+# ======================================================
+def load_api_fixture() -> dict:
+    import json
+    path = FIXTURES / "kalibrr_search_api.json.gz"
+    if not path.exists():
+        pytest.skip("no saved Kalibrr search API response")
+    with gzip.open(path, "rt", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def test_kalibrr_api_jobs_become_complete_listings():
+    listings = scraper_kalibrr._listings_from_api(
+        load_api_fixture(), "python developer", True)
+    assert len(listings) == 15
+    for field in ("title", "company", "location", "url", "listing_date",
+                  "teaser", "description"):
+        assert all(getattr(listing, field) for listing in listings), field
+
+
+def test_kalibrr_api_listings_match_the_page_data_format():
+    """Same key and URL shape as page data, so the two paths never duplicate a job."""
+    for listing in scraper_kalibrr._listings_from_api(
+            load_api_fixture(), "python developer", False):
+        match = scraper_kalibrr._JOB_ID_PATTERN.search(listing.url)
+        assert match and listing.job_key == f"kalibrr:id:{match.group(1)}"
+        assert listing.description == ""          # only with --full-desc
+
+
+def test_kalibrr_api_is_refused_for_a_different_keyword():
+    assert scraper_kalibrr._listings_from_api(
+        load_api_fixture(), "accountant", True) is None
+
+
+@pytest.mark.parametrize("response", [None, {}, {"jobs": "x"}, []])
+def test_kalibrr_api_garbage_is_refused(response):
+    assert scraper_kalibrr._listings_from_api(response, "x", True) is None
+
+
+def test_camel_case_matches_the_page_data_spelling():
+    assert scraper_kalibrr._camelise(
+        {"google_location": {"address_components": {"city": "Manila"}}}
+    ) == {"googleLocation": {"addressComponents": {"city": "Manila"}}}
+
+
+class FakeApiPage:
+    """A page whose request.get serves queued search-API responses."""
+
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.offsets = []
+        self.request = self
+
+    def get(self, url, params=None, timeout=None):
+        self.offsets.append(params["offset"])
+        body = self.responses.pop(0) if self.responses else None
+
+        class Response:
+            ok = body is not None
+
+            def json(self):
+                return body
+        return Response()
+
+    def wait_for_timeout(self, ms):
+        pass
+
+
+def api_page(job_ids: list[int], keyword: str = "python developer") -> dict:
+    jobs = [{"id": job_id, "name": f"Job {job_id}", "company_name": "Acme",
+             "company": {"code": "acme"}, "slug": f"job-{job_id}",
+             "description": "<p>Python</p>"} for job_id in job_ids]
+    return {"search_text": keyword, "jobs": jobs}
+
+
+def test_api_paging_stops_at_a_short_page_and_advances_the_offset():
+    page = FakeApiPage([api_page(list(range(100, 115))), api_page([200, 201])])
+    found: dict = {}
+    assert scraper_kalibrr._load_more_via_api(page, "python developer", found,
+                                              max_loads=5,
+                                              include_description=False)
+    assert len(found) == 17
+    assert page.offsets == [0, 15]                # stopped after the short page
+
+
+def test_api_paging_falls_back_when_the_first_page_is_unusable():
+    page = FakeApiPage([None])
+    assert not scraper_kalibrr._load_more_via_api(
+        page, "python developer", {}, max_loads=3, include_description=False)
+
+
+def test_api_paging_never_relabels_another_keywords_results():
+    page = FakeApiPage([api_page([1, 2], keyword="accountant")])
+    found: dict = {}
+    assert not scraper_kalibrr._load_more_via_api(
+        page, "python developer", found, max_loads=3, include_description=False)
+    assert found == {}

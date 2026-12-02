@@ -147,6 +147,11 @@ KALIBRR_RENDER_WAIT_MS = 3000
 # checks before trusting the results. "?page=N" is ignored by this route, so
 # results past the first batch still come from clicking "Load More".
 KALIBRR_SEARCH_PATH = "/home/te/{slug}"
+# What Kalibrr's "Load More" button requests (found 2026-12-02): JSON pages of
+# the same job records, full descriptions included. The scraper reads these
+# instead of clicking the button, pausing this long between pages.
+KALIBRR_SEARCH_API = "/kjs/job_board/search"
+KALIBRR_API_PAUSE_MS = 1500
 
 # Where each site embeds its search results as JSON in the page source.
 # Reading that JSON is preferred over SELECTORS (it is the site's own data, so
