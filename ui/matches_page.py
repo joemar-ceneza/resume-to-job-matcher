@@ -67,33 +67,38 @@ def _render_view_picker(filtered: pd.DataFrame) -> str:
 # ======================================================
 # TABLE
 # ======================================================
+# Left to right: what decides whether a job is worth opening comes first and
+# fits a laptop-width window (~900px); the rest is a scroll away. Widths are
+# pixels. The old order put Salary, Setup and Posted off-screen.
+_TABLE_COLUMNS = ["job_key", "score_percent", "title", "company", "salary",
+                  "work_arrangement", "listing_date", "location", "source",
+                  "matched_skills", "url"]
+
+
 def _column_config() -> dict:
     """How each table column is labelled and drawn."""
     text = st.column_config.TextColumn
     return {
         "job_key": None,
         "score_percent": st.column_config.ProgressColumn(
-            "Match", format="%.0f%%", min_value=0, max_value=100,
-            width="small"),
-        "stage": text("Stage", width="small"),
-        "title": text("Job", width="large"),
-        "company": text("Company", width="medium"),
-        "location": text("Location", width="medium"),
-        "source": text("Site", width="small"),
-        "work_arrangement": text("Setup", width="small"),
-        "salary": text("Salary", width="medium"),
-        "listing_date": text("Posted", width="small"),
-        "matched_skills": text("Matched skills", width="medium"),
+            "Match", format="%.0f%%", min_value=0, max_value=100, width=90),
+        "stage": text("Stage", width=100),
+        "title": text("Job", width=300),
+        "company": text("Company", width=150),
+        "salary": text("Salary", width=140),
+        "work_arrangement": text("Setup", width=80),
+        "listing_date": text("Posted", width=90),
+        "location": text("Location", width=160),
+        "source": text("Site", width=90),
+        "matched_skills": text("Matched skills", width=220),
         "url": st.column_config.LinkColumn("Ad", display_text="open",
-                                           width="small"),
+                                           width=60),
     }
 
 
 def _table_frame(visible: pd.DataFrame, view: str) -> pd.DataFrame:
     """The columns shown for a view, with stages under their display names."""
-    columns = ["job_key", "score_percent", "title", "company", "location",
-               "source", "work_arrangement", "salary", "listing_date",
-               "matched_skills", "url"]
+    columns = _TABLE_COLUMNS
     table = visible.reindex(columns=columns).copy()
     if view in _VIEWS_WITH_STAGE:
         table.insert(2, "stage", visible["status"].map(

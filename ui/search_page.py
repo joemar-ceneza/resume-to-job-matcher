@@ -13,6 +13,19 @@ import config
 
 _SITE_OPTIONS = ["jobstreet", "onlinejobs", "linkedin", "indeed", "kalibrr"]
 
+# Shown next to the sites that are opt-in for a reason, so choosing them is an
+# informed choice (README "Job sites" has the detail).
+_SITE_CAVEATS = {
+    "linkedin": "limited, rate-limits",
+    "indeed": "often blocked",
+}
+
+
+def _site_label(site: str) -> str:
+    """A site's name in the picker, with its caveat when it has one."""
+    caveat = _SITE_CAVEATS.get(site)
+    return f"{site} ({caveat})" if caveat else site
+
 
 # ======================================================
 # RUNNING main.py
@@ -83,8 +96,13 @@ def _render_search_form() -> None:
                                       "politeness delay (LinkedIn and Indeed "
                                       "get a longer one). Any other value "
                                       "applies to every site.")
-    sites = st.multiselect("Sites", _SITE_OPTIONS,
-                           default=list(config.DEFAULT_SITES), key="run_sites")
+    sites = st.multiselect(
+        "Sites", _SITE_OPTIONS, default=list(config.DEFAULT_SITES),
+        key="run_sites", format_func=_site_label,
+        help="JobStreet, OnlineJobs and Kalibrr are the reliable three. "
+             "LinkedIn rate-limits hard; Indeed often answers with a "
+             "verification challenge (sometimes from page 1), which the "
+             "tool reports and does not try to get around.")
 
     row2 = st.columns(3)
     max_years = row2[0].number_input("Your years of experience (0 = no filter)",
