@@ -1174,7 +1174,7 @@ def main() -> None:
 
     # Step 5: Persist results and extract skill demand
     _log_step(5, "Saving results to database")
-    descriptions = {job.job_key: (job.description or job.teaser) for job in new_jobs}
+    descriptions = {job.job_key: job.text_to_store() for job in new_jobs}
     for row in new_rows:
         row["description"] = descriptions.get(row["job_key"], "")
     db_handler.insert_jobs(new_rows)
@@ -1192,10 +1192,13 @@ def main() -> None:
     db_handler.replace_job_skills(
         skill_extractor.extract_for_rows(new_rows, extra_skills))
 
-    # A job seen before may now carry a full description (--full-desc), and
-    # its stored score was computed from the teaser alone. Re-score only those.
+    # A job seen before may now carry more text than was stored — a full
+    # description (--full-desc), or a teaser where a scraper used to capture
+    # none. Its stored score was computed from less, so re-score only those.
+    # update_descriptions() keeps whichever text is longer.
     enriched = db_handler.update_descriptions(
-        [asdict(job) for job in jobs if job.job_key in seen_keys])
+        [{**asdict(job), "description": job.text_to_store()}
+         for job in jobs if job.job_key in seen_keys])
     if enriched:
         refreshed = db_handler.fetch_jobs(enriched)
         db_handler.update_scores(matcher.rank_jobs(refreshed, resume_skills))

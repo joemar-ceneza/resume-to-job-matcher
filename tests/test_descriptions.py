@@ -88,3 +88,33 @@ def test_a_fuller_description_changes_the_score(db):
     after = matcher.rank_jobs(db.fetch_jobs(["jobstreet:id:1"]), skills)
 
     assert after[0]["score_percent"] > before[0]["score_percent"]
+
+
+# ======================================================
+# THE TEASER HEALS AN EMPTY STORED DESCRIPTION
+# ======================================================
+def test_text_to_store_prefers_the_description_then_the_teaser():
+    from scraper_common import JobListing
+    listing = JobListing(job_key="k", title="t", company="c", location="",
+                         teaser="Card teaser.", url="u")
+    assert listing.text_to_store() == "Card teaser."
+    listing.description = "Full description."
+    assert listing.text_to_store() == "Full description."
+
+
+def test_a_seen_jobs_teaser_fills_an_empty_stored_description(db):
+    """
+    The regression: Kalibrr's cards yielded no teaser, so 309 stored rows had
+    an empty description. Once the scraper produced teasers, a normal run
+    still passed only `description` (empty without --full-desc) for seen
+    jobs, so those rows could never heal and stayed scored on the title.
+    """
+    from scraper_common import JobListing
+    db.insert_jobs([job_row("kalibrr:id:1", "")])
+    seen = JobListing(job_key="kalibrr:id:1", title="Python Developer",
+                      company="Acme", location="", url="u",
+                      teaser="Build Django services on PostgreSQL.")
+    updated = db.update_descriptions(
+        [{"job_key": seen.job_key, "description": seen.text_to_store()}])
+    assert updated == ["kalibrr:id:1"]
+    assert db.fetch_jobs(["kalibrr:id:1"])[0]["description"].startswith("Build")

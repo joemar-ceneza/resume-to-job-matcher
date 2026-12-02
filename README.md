@@ -590,8 +590,10 @@ automation-job-finder/
 ```
 pytest -q
 ```
-560 tests, all offline and all fast. (`tests/test_embedded_state.py` checks
-the page-data readers against the same saved pages, with no browser.) Two rules keep them that way: **no test ever
+562 tests, all offline and all fast. (`tests/test_embedded_state.py` checks
+the page-data readers against the same saved pages, with no browser.) Three rules keep them that way: **no test ever
+touches your real data**: `tests/conftest.py` gives every test its own empty
+database and output folder, so `output/jobs.db` is never read or written; **no test ever
 calls a real model** — a fake provider returns canned responses and a failing one
 raises, so the degrade-to-Standard path is exercised on every run rather than
 discovered in production — and **scrapers are tested against saved HTML**, so a

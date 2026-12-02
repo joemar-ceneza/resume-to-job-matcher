@@ -45,6 +45,18 @@ class JobListing:
     listing_date: str = ""     # ISO date derived from the site's posted date
     search_keyword: str = ""   # which search term found this listing
 
+    def text_to_store(self) -> str:
+        """
+        The body text kept in the database and scored: the full description
+        when one was fetched, otherwise the search-card teaser.
+
+        New and already-seen jobs must both go through this. When only new
+        jobs did, a teaser never reached a stored job whose description was
+        empty, so a scraper fix (Kalibrr's teasers, 2026-12-02) could not heal
+        the hundreds of rows it affected — they stayed scored on the title.
+        """
+        return self.description or self.teaser
+
 
 # ======================================================
 # DEDUPE KEY
