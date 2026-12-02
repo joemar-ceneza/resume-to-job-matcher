@@ -30,10 +30,10 @@ import scraper_kalibrr
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 
 
-def load_fixture(site: str) -> str:
-    path = FIXTURES / f"{site}_search.html.gz"
+def load_fixture(site: str, page: str = "search") -> str:
+    path = FIXTURES / f"{site}_{page}.html.gz"
     if not path.exists():
-        pytest.skip(f"no saved fixture for {site}")
+        pytest.skip(f"no saved fixture for {site} ({page} page)")
     with gzip.open(path, "rt", encoding="utf-8") as handle:
         return handle.read()
 
@@ -205,3 +205,21 @@ def test_state_and_selectors_agree_on_which_jobs_are_on_the_page():
     ids_in_markup = {f"jobstreet:id:{job_id}" for job_id in
                      scraper_jobstreet._JOB_ID_PATTERN.findall(page)}
     assert from_state <= ids_in_markup
+
+
+# ======================================================
+# DETAIL PAGES (--full-desc)
+# ======================================================
+def test_kalibrr_detail_page_data_holds_the_full_advert():
+    """
+    Live check 2026-12-02: the detail selector extracted 0 characters from
+    this page while its __NEXT_DATA__ held the whole advert.
+    """
+    text = scraper_kalibrr._description_from_detail_state(
+        load_fixture("kalibrr", page="detail"))
+    assert len(text) > 1000
+    assert "Qualifications" in text
+
+
+def test_kalibrr_detail_reader_returns_nothing_without_page_data():
+    assert scraper_kalibrr._description_from_detail_state("<html></html>") == ""

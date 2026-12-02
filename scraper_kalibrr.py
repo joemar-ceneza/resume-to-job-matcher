@@ -150,6 +150,19 @@ def _listing_from_state_job(job: dict, search_keyword: str,
     )
 
 
+def _description_from_detail_state(page_html: str) -> str:
+    """
+    The full advert from a job detail page's __NEXT_DATA__, or "" when absent.
+    Used by --full-desc ahead of the detail selector, which stopped matching
+    Kalibrr's markup (checked live 2026-12-02: 0 characters extracted while
+    props.pageProps.job held the whole advert).
+    """
+    state = extract_embedded_json(page_html,
+                                  config.EMBEDDED_STATE_MARKERS.get(SOURCE))
+    job = dig(state, "props", "pageProps", "job")
+    return _full_text_from_state(job) if isinstance(job, dict) else ""
+
+
 def _listings_from_state(page_html: str, keyword: str,
                          include_description: bool) -> list[JobListing] | None:
     """
@@ -431,8 +444,9 @@ def run_scraper(keywords: list[str] | str, max_pages: int = config.DEFAULT_PAGES
                              "description from page state.",
                              len(unique_listings) - len(needs_details),
                              len(unique_listings))
-                fetch_full_descriptions(SOURCE, _SELECTORS, context,
-                                        needs_details, delay_seconds)
+                fetch_full_descriptions(
+                    SOURCE, _SELECTORS, context, needs_details, delay_seconds,
+                    description_from_state=_description_from_detail_state)
         finally:
             if browser:
                 browser.close()

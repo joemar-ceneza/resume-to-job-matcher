@@ -505,6 +505,11 @@ to `logs/debug_*_no_results_*.html`. To fix:
 Failed page loads are retried 3 times with exponential backoff before giving
 up, and a screenshot is saved to `logs/screenshots/` on hard failures.
 
+If a site is down (it answers with a 5xx error, e.g. OnlineJobs' "522"),
+`--full-desc` stops fetching detail pages for that site at once and says the
+site is unavailable. That isn't a selector problem, so don't edit `SELECTORS`;
+just run again later. Search-card teasers are kept either way.
+
 ## Important notes
 - **Rate limiting**: keep `--pages` and the keyword count low. The 3-second
   delay between requests (including detail-page visits with `--full-desc`)

@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -21,6 +22,15 @@ import utils
 
 class AdGoneError(Exception):
     """Raised when a job ad was removed/expired after appearing in search."""
+
+
+class SiteUnavailableError(Exception):
+    """
+    Raised when a site answers with a server error (5xx) — it is down or
+    overloaded. Like a bot challenge, no selector edit fixes it and every
+    further page will fail the same way, so the detail pass stops and says so
+    instead of timing out on a selector and blaming the markup.
+    """
 
 
 class AntiBotBlockedError(Exception):
@@ -398,19 +408,38 @@ def ad_is_gone(page, response, gone_marker: str) -> bool:
         return False
 
 
-def fetch_job_details(context, selectors: dict, url: str,
-                      gone_marker: str) -> tuple[str, str]:
+DescriptionReader = Callable[[str], str]
+
+
+def fetch_job_details(context, selectors: dict, url: str, gone_marker: str,
+                      description_from_state: DescriptionReader | None = None,
+                      ) -> tuple[str, str]:
     """
     Opens a job's detail page in a fresh tab and returns
     (full_description, salary). Salary is "" when the ad doesn't state one.
-    Raises AdGoneError when the ad was removed after appearing in search.
+
+    When `description_from_state` is given it is tried first on the page
+    source; a non-empty result is used as-is and the selector is never waited
+    on. That is how a site whose detail markup changes (Kalibrr's matched
+    nothing by 2026-12) keeps working: its embedded page data still holds the
+    advert.
+
+    Raises AdGoneError when the ad was removed after appearing in search, and
+    SiteUnavailableError when the site answers with a server error.
     """
     page = context.new_page()
     try:
         response = page.goto(url, wait_until="domcontentloaded",
                              timeout=config.PAGE_LOAD_TIMEOUT_MS)
+        if response is not None and response.status >= 500:
+            raise SiteUnavailableError(
+                f"HTTP {response.status} from {url}")
         if ad_is_gone(page, response, gone_marker):
             raise AdGoneError(f"job ad removed: {url}")
+        if description_from_state:
+            from_state = description_from_state(page.content())
+            if from_state:
+                return from_state, ""
         try:
             # Any candidate matching is enough; only wait on the first, since
             # waiting on each in turn would multiply the timeout by the number
@@ -435,7 +464,9 @@ def fetch_job_details(context, selectors: dict, url: str,
 
 def fetch_full_descriptions(source: str, selectors: dict, context,
                             listings: list[JobListing], delay_seconds: float,
-                            gone_marker: str = "no longer available") -> None:
+                            gone_marker: str = "no longer available",
+                            description_from_state: DescriptionReader | None = None,
+                            ) -> None:
     """
     Visits each job's detail page (rate limited) and fills in the description.
 
@@ -461,12 +492,12 @@ def fetch_full_descriptions(source: str, selectors: dict, context,
         try:
             description, salary = utils.retry(
                 lambda: fetch_job_details(context, selectors, listing.url,
-                                          gone_marker),
+                                          gone_marker, description_from_state),
                 retries=config.RETRY_ATTEMPTS,
                 delay=config.RETRY_DELAY_SECONDS,
                 backoff=config.RETRY_BACKOFF,
                 give_up_on=(AdGoneError, PlaywrightTimeoutError,
-                            AntiBotBlockedError),
+                            AntiBotBlockedError, SiteUnavailableError),
             )
             listing.description = description
             if salary and not listing.salary:
@@ -478,6 +509,15 @@ def fetch_full_descriptions(source: str, selectors: dict, context,
             consecutive_timeouts = 0
             logging.info("[%s] '%s' is no longer advertised — keeping the "
                          "search-card teaser.", source, listing.title)
+        except SiteUnavailableError as error:
+            failed += len(listings) - index + 1
+            logging.error(
+                "[%s] The site is unavailable (%s) — it is down or overloaded, "
+                "not a selector problem. Skipping full descriptions for the "
+                "remaining %d job(s); their search-card teasers are kept. Try "
+                "--full-desc again later.", source, error,
+                len(listings) - index + 1)
+            break
         except PlaywrightTimeoutError:
             failed += 1
             consecutive_timeouts += 1

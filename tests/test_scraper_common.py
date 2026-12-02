@@ -57,7 +57,8 @@ class FakePage:
         self.closed = False
 
     def goto(self, url, **kwargs):
-        return FakeResponse(404 if self.behaviour == "gone" else 200)
+        statuses = {"gone": 404, "down": 522}
+        return FakeResponse(statuses.get(self.behaviour, 200))
 
     def title(self):
         return self._title
@@ -79,12 +80,13 @@ class FakePage:
 
 
 class FakeContext:
-    def __init__(self, behaviour="ok"):
+    def __init__(self, behaviour="ok", body="a job advert"):
         self.behaviour = behaviour
+        self.body = body
         self.pages = []
 
     def new_page(self):
-        page = FakePage(self.behaviour)
+        page = FakePage(self.behaviour, body=self.body)
         self.pages.append(page)
         return page
 
@@ -171,6 +173,61 @@ def test_a_missing_salary_selector_is_not_an_error():
         delay_seconds=0)
     assert jobs[0].description == "full description"
     assert jobs[0].salary == ""
+
+
+# ======================================================
+# PAGE DATA BEFORE SELECTORS, AND SITE OUTAGES
+# ======================================================
+def read_marker(page_html: str) -> str:
+    """A stand-in page-data reader: finds the advert only when it is embedded."""
+    return "advert from page data" if "STATE" in page_html else ""
+
+
+def test_page_data_is_used_even_when_the_selector_never_matches():
+    """
+    Kalibrr's detail selector matched nothing by 2026-12 while its page data
+    still held the advert. A reader that succeeds must win, with no selector
+    wait — so a dead selector no longer costs a timeout per job.
+    """
+    context = FakeContext("timeout", body="<html>STATE</html>")
+    jobs = listings(3)
+    scraper_common.fetch_full_descriptions(
+        "testsite", SELECTORS, context, jobs, delay_seconds=0,
+        description_from_state=read_marker)
+    assert all(job.description == "advert from page data" for job in jobs)
+    assert len(context.pages) == 3
+
+
+def test_the_selector_still_runs_when_page_data_is_missing():
+    context = FakeContext("ok", body="<html>no embedded data</html>")
+    jobs = listings(2)
+    scraper_common.fetch_full_descriptions(
+        "testsite", SELECTORS, context, jobs, delay_seconds=0,
+        description_from_state=read_marker)
+    assert all(job.description == "full description" for job in jobs)
+
+
+def test_a_site_outage_stops_the_pass_at_once():
+    """
+    OnlineJobs answered 522 during testing (2026-12-02). Without this the pass
+    timed out on the selector per job and then advised editing selectors.
+    One page, then stop — retrying a down site only burns time.
+    """
+    context = FakeContext("down")
+    jobs = listings(20)
+    scraper_common.fetch_full_descriptions(
+        "testsite", SELECTORS, context, jobs, delay_seconds=0)
+    assert len(context.pages) == 1
+    assert all(job.teaser == "teaser" and job.description == "" for job in jobs)
+
+
+def test_a_site_outage_is_reported_as_an_outage(caplog):
+    context = FakeContext("down")
+    with caplog.at_level("ERROR"):
+        scraper_common.fetch_full_descriptions(
+            "testsite", SELECTORS, context, listings(3), delay_seconds=0)
+    assert "unavailable" in caplog.text
+    assert "SELECTORS[" not in caplog.text      # not blamed on the markup
 
 
 # ======================================================
