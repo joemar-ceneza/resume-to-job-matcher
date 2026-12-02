@@ -405,6 +405,11 @@ Opens a local web page (nothing is hosted online). Five pages in the sidebar:
 | **Settings** | AI provider, default mode per feature, notifications, cost meter. |
 
 The resume the document tools use is picked at the bottom of the sidebar.
+
+**Dark mode:** the dashboard follows your Windows light/dark setting. To pick
+one yourself, open the **⋮** menu (top right) and choose **System**, **Light** or
+**Dark**; your browser remembers the choice. The colours are in
+`.streamlit/config.toml` (`[theme.light]` and `[theme.dark]`).
 Every change writes straight to `output/jobs.db` through the same stage rules as
 the CLI, so a move the lifecycle doesn't allow is never offered.
 

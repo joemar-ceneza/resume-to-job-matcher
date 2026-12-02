@@ -1,11 +1,22 @@
-# Dashboard look and feel. Only the accent colour is set, so Streamlit's own
-# light and dark themes both keep working.
-[theme]
+# Dashboard look and feel.
+#
+# Both a light and a dark theme are defined, so the dashboard follows your
+# operating system's light/dark setting. To pick one yourself, open the menu
+# (top right) -> Settings -> "Choose app theme".
+#
+# Only the accent colour is customised; everything else is Streamlit's own
+# palette, which is why every page works in both modes. The dark accent is a
+# lighter blue so text drawn in it stays readable on the dark background.
+[theme.light]
 primaryColor = "#2563EB"
 
+[theme.dark]
+primaryColor = "#3B82F6"
+
 [client]
-# Local-only app: hide the "Deploy" button and developer menu items.
-toolbarMode = "minimal"
+# Local-only app: hide the Deploy button and developer items, but keep the
+# viewer menu — it holds the light/dark theme switch. ("minimal" hides that too.)
+toolbarMode = "viewer"
 
 [browser]
 gatherUsageStats = false
